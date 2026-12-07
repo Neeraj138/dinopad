@@ -14,3 +14,4 @@ data/
 # logs and OS clutter
 *.log
 .DS_Store
+skill/SKILL.styled.md
