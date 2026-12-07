@@ -6,8 +6,7 @@ import fss from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const PY = fss.existsSync(path.join(ROOT, '.venv', 'bin', 'python')) ? path.join(ROOT, '.venv', 'bin', 'python') : 'python3';
+import { ROOT, PY } from './paths.mjs';
 const WHISPER = process.env.DINOPAD_WHISPER_MODEL || 'small';
 
 export function ytId(url) {
@@ -139,7 +138,7 @@ async function whisper(file, onProgress) {
       if (j.seg) { segs.push({ start: j.seg[0], text: j.seg[2] }); onProgress?.(j.progress); }
     },
   });
-  if (missing) throw new Error('Local transcription needs faster-whisper, which is not installed yet. Run in a terminal: python3 -m venv .venv && .venv/bin/pip install faster-whisper (inside the dinopad folder), then try again.');
+  if (missing) throw new Error('Local transcription needs faster-whisper, which is not installed yet. To install it, run in a terminal: dino whisper');
   if (code !== 0) throw new Error(`transcription failed: ${err.trim().split('\n').pop() || code}`);
   return { segments: group(segs), source: 'whisper', lang };
 }

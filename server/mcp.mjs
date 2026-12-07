@@ -8,8 +8,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 
-const BOARD = process.env.DINOPAD_BOARD || ''; // optional fixed default board
-const PORT = process.env.DINOPAD_PORT || 4560;
+import { PORT, VERSION } from './paths.mjs';
+import { ensureServer, openBrowser } from './launch.mjs';
+import { buildReport } from './feedback.mjs';
+
+const BOARD = process.env.DINOPAD_BOARD || ''; // the board dino opened for this session's project (or a fixed default)
+const PROJECT = process.env.DINOPAD_PROJECT || ''; // the folder the session was started in, shown on the canvas
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL = path.join(HERE, '..', 'skill', 'SKILL.md');
 const TOOLS_FILE = path.join(HERE, 'tools.mjs');
@@ -23,7 +27,7 @@ async function tools() {
   const at = mtime(TOOLS_FILE);
   if (!toolsMod || at !== toolsAt) {
     try { toolsMod = await import(`./tools.mjs?v=${at}`); toolsAt = at; }
-    catch (e) { if (!toolsMod) throw e; process.stderr.write(`margin: tools.mjs has an error, keeping the previous tools: ${e.message}\n`); toolsAt = at; }
+    catch (e) { if (!toolsMod) throw e; process.stderr.write(`dinopad: tools.mjs has an error, keeping the previous tools: ${e.message}\n`); toolsAt = at; }
   }
   return toolsMod;
 }
@@ -34,6 +38,9 @@ fs.watchFile(TOOLS_FILE, { interval: 1000 }, async (cur, prev) => {
   if (initialized) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }) + '\n');
 });
 
+
+// If the Dinopad server isn't running, ensureServer starts it in the background (it keeps running after the session ends).
+// Set DINOPAD_AUTOSTART=0 to manage it yourself with npm start.
 
 let bridgeId = '', clientName = '', currentBoard = '';
 async function activeBoard() {
@@ -47,7 +54,7 @@ async function relay(op, args) {
   const board = given || currentBoard || BOARD || await activeBoard();
   let r;
   try { r = await fetch(`http://127.0.0.1:${PORT}/api/cmd`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-bridge': bridgeId }, body: JSON.stringify({ board, op, args: rest }) }); }
-  catch { throw new Error(`Dinopad isn't running (nothing at http://127.0.0.1:${PORT}). Start it with: node server/server.mjs in the dinopad folder.`); }
+  catch { throw new Error(`Dinopad isn't running (nothing at http://127.0.0.1:${PORT}). It starts by itself when a session connects; if it didn't, run: dino doctor`); }
   const out = await r.json();
   if (!out.ok) throw new Error(out.error);
   for (const q of [...queue]) if (q.board === board) queue.splice(queue.indexOf(q), 1); // being handled
@@ -75,7 +82,7 @@ function withGuide(content) {
 }
 function connectBridge() {
   if (bridgeWs) return;
-  try { bridgeWs = new WebSocket(`ws://127.0.0.1:${PORT}/bridge?client=${encodeURIComponent(clientName)}`); } catch { bridgeWs = null; setTimeout(connectBridge, 3000); return; }
+  try { bridgeWs = new WebSocket(`ws://127.0.0.1:${PORT}/bridge?client=${encodeURIComponent(clientName)}&board=${encodeURIComponent(BOARD)}&project=${encodeURIComponent(PROJECT)}`); } catch { bridgeWs = null; setTimeout(connectBridge, 3000); return; }
   bridgeWs.onopen = () => { bridgeTries = 0; };
   bridgeWs.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
@@ -105,18 +112,19 @@ const text = (id, t) => reply(id, { content: [{ type: 'text', text: t }] });
 
 
 const rl = readline.createInterface({ input: process.stdin });
+rl.on('close', () => process.exit(0)); // the client went away
 rl.on('line', async line => {
   let msg; try { msg = JSON.parse(line); } catch { return; }
   const { id, method, params } = msg;
   if (method === 'initialize') {
     clientName = params?.clientInfo?.title || params?.clientInfo?.name || '';
-    connectBridge();
+    (process.env.DINOPAD_AUTOSTART === '0' ? Promise.resolve() : ensureServer({ replaceStale: false })).catch(e => process.stderr.write(`dinopad: ${e.message}\n`)).finally(connectBridge);
     const t = await tools();
     initialized = true;
     return reply(id, {
       protocolVersion: params?.protocolVersion || '2025-06-18',
       capabilities: { tools: { listChanged: true }, experimental: { 'claude/channel': {} } },
-      serverInfo: { name: 'dinopad', version: '0.3.0' },
+      serverInfo: { name: 'dinopad', version: VERSION },
       instructions: t.instructions(PORT),
     });
   }
@@ -126,6 +134,11 @@ rl.on('line', async line => {
     const { name, arguments: args = {} } = params || {};
     try {
       if (name === 'guide') { const g = guideText(); guideSeen = hashOf(g); return text(id, g); }
+      if (name === 'feedback') {
+        const r = buildReport({ ...args, includeLog: args.include_log, client: clientName });
+        const opened = args.open !== false && openBrowser(r.url);
+        return text(id, `${opened ? 'Opened GitHub\'s new-issue page in the browser, pre-filled' : 'Pre-filled issue link'}: ${r.url}\nSaved copy: ${r.file}\nNothing has been sent. The user reviews it on GitHub and presses Submit (they need a GitHub account). Draft:\n\n# ${r.title}\n\n${r.body}`);
+      }
       if (name === 'boards') return text(id, JSON.stringify(await (await fetch(`http://127.0.0.1:${PORT}/api/active`)).json(), null, 1));
       if (name === 'inbox') {
         const wait = Math.max(0, Math.min(600, Number(args.wait_seconds) || 0));

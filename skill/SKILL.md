@@ -65,6 +65,7 @@ Pass the message's `board` id to the tools. While you work, the canvas shows you
 - `finish_turn {said}`: end a canvas message. `said` shows briefly as a speech bubble by your cursor (plain text).
 - `boards`: list boards and which one is open in the browser.
 - `inbox`: pull canvas messages if your client doesn't show them by itself.
+- `feedback`: when the user wants to report a Dinopad bug or idea (or a Dinopad tool keeps failing and they agree), draft a GitHub issue for the developers with steps to reproduce and exact errors. It opens pre-filled in their browser; they submit it.
 
 ## Limits
 - You can't change, move or erase the user's notes and marks.

@@ -9,9 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { videoInfo, getTranscript, cachedTranscript, transcriptText, clock } from './media.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA = path.join(ROOT, 'data', 'boards');
-const PORT = Number(process.env.DINOPAD_PORT || 4560);
+import { ROOT, HOME, BOARDS as DATA, PROJECTS, PORT, VERSION, DEV } from './paths.mjs';
+// Boards used to live in <repo>/data/boards. Copy them over once (the old folder is left as it was).
+const OLD = path.join(ROOT, 'data', 'boards');
+if (!fss.existsSync(DATA) && fss.existsSync(OLD) && fss.readdirSync(OLD).length) {
+  await fs.cp(OLD, DATA, { recursive: true });
+  console.log(`Copied your boards from ${OLD} to ${DATA}. The old folder is unchanged; delete it once you've checked.`);
+}
 await fs.mkdir(DATA, { recursive: true });
 
 // ---------- boards ----------
@@ -130,7 +134,8 @@ const bridges = []; // {id, ws, client}, newest last
 const lastBridgeFor = new Map(); // board -> bridge id that last drew on it
 let activeBoard = null; // the board most recently opened or focused in a browser
 const liveBridges = () => bridges.filter(b => b.ws.readyState === 1);
-function bridgeStatus() { const l = liveBridges(); return { type: 'bridge', connected: l.length, client: l[l.length - 1]?.client || '', mcp: MCP_PATH }; }
+const where = b => b.project ? path.basename(b.project) : '';
+function bridgeStatus() { const l = liveBridges(), b = l[l.length - 1]; return { type: 'bridge', connected: l.length, client: b?.client || '', where: b ? where(b) : '', sessions: l.map(x => ({ client: x.client, where: where(x), board: x.board })), mcp: MCP_PATH }; }
 function broadcastAll(msg) { for (const set of sockets.values()) for (const ws of set) if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }
 const announceBridge = () => broadcastAll(bridgeStatus());
 
@@ -162,7 +167,8 @@ function turnFooter(board, meta) {
 
 function pickBridge(board) {
   const l = liveBridges(); if (!l.length) return null;
-  return l.find(b => b.id === lastBridgeFor.get(board)) || l[l.length - 1];
+  // The session started for this board (dino in that project folder) first, then whoever last drew on it, then the newest.
+  return l.findLast(b => b.board === board) || l.find(b => b.id === lastBridgeFor.get(board)) || l[l.length - 1];
 }
 async function startTurn(board, turn) {
   if (runs.has(board)) throw new Error(runs.get(board).waiting ? 'Your last message is still waiting for dino to connect. Stop it, or connect dino first.' : 'dino is still working on your last message here.');
@@ -183,6 +189,7 @@ function deliver(board, note = '') {
     run.waiting = true; run.bridge = null;
     broadcast(board, { type: 'run', running: true, waiting: true });
     console.log(`[${board}] no agent session connected; turn waits`);
+    broadcast(board, { type: 'hint', text: 'dino isn\'t connected. Open a terminal in your project folder and type: dino. This message waits and goes over when it connects.' });
     return;
   }
   run.waiting = false; run.bridge = br; run.picked = false; run.last = Date.now();
@@ -193,7 +200,7 @@ function deliver(board, note = '') {
   // A session started without canvas messages never sees the turn. Say so if nothing happens.
   run.pickTimer = setTimeout(() => {
     if (runs.get(board) !== run || run.picked) return;
-    broadcast(board, { type: 'hint', text: 'dino hasn\'t picked this up yet. If its session is busy, it will get to it after the current task. If the session was started without canvas messages, type "check the canvas" there.' });
+    broadcast(board, { type: 'hint', text: 'dino hasn\'t picked this up yet. If its session is busy, it will get to it after the current task. If it was started with plain claude rather than dino, canvas notes can\'t reach it: restart it with dino, or type "check the canvas" there.' });
     console.log(`[${board}] turn ${run.turnId} not picked up after 40s`);
   }, 40000);
 }
@@ -238,6 +245,7 @@ async function runTranscript(board, shape, job) {
 async function body(req) { let s = ''; for await (const c of req) s += c; return s ? JSON.parse(s) : {}; }
 function send(res, code, v) { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); }
 
+const isOpen = id => [...(sockets.get(id) || [])].some(w => w.readyState === 1 && !w.superseded);
 async function api(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean); // api, ...
   const m = req.method;
@@ -300,10 +308,18 @@ async function api(req, res, url) {
     try { return send(res, 200, await videoInfo(url.searchParams.get('url'), url.searchParams.get('full') === '1')); }
     catch (e) { return send(res, 200, { error: e.message }); }
   }
+  if (parts[1] === 'project-board' && m === 'POST') { // the board for a project folder: dino opens it
+    const { cwd } = await body(req);
+    if (!cwd || typeof cwd !== 'string') return send(res, 400, { error: 'cwd required' });
+    const map = await readJSON(PROJECTS, {});
+    let meta = map[cwd] ? await readJSON(metaPath(map[cwd]), null) : null;
+    if (!meta || meta.archived) { meta = await createBoard(path.basename(cwd) || 'Untitled board'); map[cwd] = meta.id; await writeJSON(PROJECTS, map); }
+    return send(res, 200, { ...meta, url: `http://127.0.0.1:${PORT}/#/b/${meta.id}`, open: isOpen(meta.id) });
+  }
+  if (parts[1] === 'shutdown' && m === 'POST') { send(res, 200, { ok: true }); console.log('Stopping (asked by dino).'); setTimeout(() => process.exit(0), 100); return; }
   if (parts[1] === 'active' && m === 'GET') {
     const metas = await listBoards();
-    const open = new Set([...sockets.entries()].filter(([, set]) => [...set].some(w => w.readyState === 1 && !w.superseded)).map(([b]) => b));
-    return send(res, 200, { active: activeBoard, agents: liveBridges().map(b => b.client || 'agent'), boards: metas.slice(0, 30).map(b => ({ id: b.id, name: b.name, open: open.has(b.id), url: `http://127.0.0.1:${PORT}/#/b/${b.id}`, running: runs.has(b.id) })) });
+    return send(res, 200, { version: VERSION, root: ROOT, home: HOME, pid: process.pid, active: activeBoard, agents: liveBridges().map(b => b.client || 'agent'), boards: metas.slice(0, 30).map(b => ({ id: b.id, name: b.name, open: isOpen(b.id), url: `http://127.0.0.1:${PORT}/#/b/${b.id}`, running: runs.has(b.id) })) });
   }
   if (parts[1] === 'cmd' && m === 'POST') {
     const { board, op, args } = await body(req);
@@ -361,20 +377,39 @@ async function api(req, res, url) {
   send(res, 404, { error: 'not found' });
 }
 
-const { createServer: createVite } = await import('vite');
-const vite = await createVite({ root: ROOT, server: { middlewareMode: true, hmr: { port: PORT + 1 } }, appType: 'spa' });
+// A git checkout serves the source through Vite (hot reload while developing); an installed copy serves the built app.
+let frontend;
+if (DEV) {
+  const { createServer: createVite } = await import('vite');
+  const vite = await createVite({ root: ROOT, server: { middlewareMode: true, hmr: { port: PORT + 1 } }, appType: 'spa' });
+  frontend = (req, res) => vite.middlewares(req, res);
+} else {
+  const DIST = path.join(ROOT, 'dist');
+  const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.wasm': 'application/wasm', '.ico': 'image/x-icon' };
+  frontend = async (req, res) => {
+    const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    let f = path.join(DIST, path.normalize(rel));
+    if (!f.startsWith(DIST)) { res.writeHead(403); return res.end(); }
+    try { if ((await fs.stat(f)).isDirectory()) f = path.join(f, 'index.html'); } catch { f = path.join(DIST, 'index.html'); } // the app routes with #, so anything else is the app
+    try {
+      const data = await fs.readFile(f);
+      res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': f.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache' });
+      res.end(data);
+    } catch { res.writeHead(500); res.end('Dinopad\'s app files are missing. Reinstall Dinopad (dino update).'); }
+  };
+}
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/api/')) {
     try { return await api(req, res, url); } catch (e) { console.error(e); return send(res, 500, { error: e.message }); }
   }
-  vite.middlewares(req, res);
+  frontend(req, res);
 });
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, sock, head) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/bridge') return wss.handleUpgrade(req, sock, head, ws => {
-    const br = { id: crypto.randomUUID().slice(0, 8), ws, client: (url.searchParams.get('client') || '').slice(0, 40) };
+    const br = { id: crypto.randomUUID().slice(0, 8), ws, client: (url.searchParams.get('client') || '').slice(0, 40), board: safeId(url.searchParams.get('board')) ? url.searchParams.get('board') : '', project: (url.searchParams.get('project') || '').slice(0, 300) };
     bridges.push(br);
     console.log(`[bridge] ${br.client || 'an agent'} connected (${br.id})`);
     ws.send(JSON.stringify({ type: 'hello', id: br.id, active: activeBoard }));
@@ -423,12 +458,8 @@ server.on('upgrade', (req, sock, head) => {
     });
   });
 });
-server.listen(PORT, '127.0.0.1', () => console.log(`Dinopad on http://127.0.0.1:${PORT}
-
-Connect your agent (once per project folder, run inside that folder):
-  claude mcp add dinopad -s local${PORT !== 4560 ? ` -e DINOPAD_PORT=${PORT}` : ''} -- node ${MCP_PATH}
-Then start Claude Code there with canvas messages on:
-  claude --dangerously-load-development-channels server:dinopad
-`));
+server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use (is Dinopad already running?).` : e.message); process.exit(1); });
+server.listen(PORT, '127.0.0.1', () => console.log(`Dinopad ${VERSION} on http://127.0.0.1:${PORT}  (data: ${HOME})
+Start a canvas session from any project folder with: dino`));
 process.on('SIGTERM', () => process.exit(0));
 void fss;

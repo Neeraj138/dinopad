@@ -30,7 +30,7 @@ try {
   check('tools/list returns the new description', JSON.stringify(l.result).includes('LIVE-EDIT'));
   fs.writeFileSync(TF, tOrig.replace('export const TOOLS', 'export const TOOLS = ;//')); await wait(2500);
   const l2 = await call('tools/list');
-  check('a broken tools.mjs keeps the last good tools', l2.result?.tools?.length === 14);
+  check('a broken tools.mjs keeps the last good tools', l2.result?.tools?.length === l.result.tools.length);
   fs.writeFileSync(TF, tOrig); await wait(2000);
   // guide
   await turn('first'); check('first canvas message carries the guide', channels().at(-1)?.params.content.includes('Dinopad canvas guide (follow it'));

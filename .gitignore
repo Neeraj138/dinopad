@@ -15,3 +15,4 @@ data/
 *.log
 .DS_Store
 skill/SKILL.styled.md
+*.tgz

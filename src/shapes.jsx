@@ -80,7 +80,7 @@ function YouNote({ shape }) {
     editor.setEditingShape(null);
     editor.selectNone();
     if (!text) { editor.deleteShapes([shape.id]); return; }
-    if (sendIt) window.dispatchEvent(new CustomEvent('margin:send-note', { detail: { id: shape.id } }));
+    if (sendIt) window.dispatchEvent(new CustomEvent('dinopad:send-note', { detail: { id: shape.id } }));
   };
   const status = shape.meta?.turnState; // sent | seen
   const { running, waiting } = useStore(presence);
@@ -215,7 +215,7 @@ function Ask({ shape }) {
     e.stopPropagation();
     if (picked >= 0) return;
     editor.updateShape({ id: shape.id, type: 'ask', props: { picked: i } });
-    window.dispatchEvent(new CustomEvent('margin:answer', { detail: { id: shape.id, question, answer: options[i] } }));
+    window.dispatchEvent(new CustomEvent('dinopad:answer', { detail: { id: shape.id, question, answer: options[i] } }));
   };
   return (
     <HTMLContainer className="m-ask" style={{ width: shape.props.w, height: shape.props.h }}>

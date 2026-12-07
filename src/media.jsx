@@ -154,7 +154,7 @@ function Media({ shape }) {
   const [start, setStart] = useState(0);
   const [pos, setPos] = useState(0);
   const isAudio = p.kind === 'audio';
-  const act = (action, e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('margin:media', { detail: { id: shape.id, action } })); };
+  const act = (action, e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('dinopad:media', { detail: { id: shape.id, action } })); };
   const seek = t => {
     if (p.kind === 'youtube' || p.kind === 'web') { setStart(Math.floor(t)); setPlaying(true); return; }
     const m = el.current; if (!m) return;
@@ -191,7 +191,7 @@ function Media({ shape }) {
           <div className="m-media-frame" onPointerDown={playing ? stop : undefined}>
             {p.kind === 'video' ? (
               p.src ? <video ref={el} src={playing ? p.src : `${p.src}#t=0.5`} preload="metadata" controls={playing} playsInline
-                onLoadedMetadata={e => { const d = Math.round(e.currentTarget.duration || 0); if (d && !p.duration) window.dispatchEvent(new CustomEvent('margin:media-duration', { detail: { id: shape.id, d } })); }}
+                onLoadedMetadata={e => { const d = Math.round(e.currentTarget.duration || 0); if (d && !p.duration) window.dispatchEvent(new CustomEvent('dinopad:media-duration', { detail: { id: shape.id, d } })); }}
                 onPointerDown={playing ? stop : undefined} onEnded={() => setPlaying(false)} /> : <div className="m-media-skel" />
             ) : playing && (yt || vm) ? (
               <iframe title={p.title} src={yt ? `https://www.youtube-nocookie.com/embed/${yt}?autoplay=1&start=${start}&rel=0` : `https://player.vimeo.com/video/${vm}?autoplay=1#t=${start}s`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />
@@ -220,7 +220,7 @@ function Media({ shape }) {
           ))}
         </div>
         {busy && <div className="m-media-busy"><span className="m-spark">✦</span> dino is {isAudio ? 'listening' : 'watching'}<span className="m-dots"><i /><i /><i /></span></div>}
-        {p.open && <Transcript shape={shape} st={st} onSeek={seek} onClose={() => window.dispatchEvent(new CustomEvent('margin:media', { detail: { id: shape.id, action: 'transcript' } }))} onRetry={() => window.dispatchEvent(new CustomEvent('margin:media', { detail: { id: shape.id, action: 'retry' } }))} />}
+        {p.open && <Transcript shape={shape} st={st} onSeek={seek} onClose={() => window.dispatchEvent(new CustomEvent('dinopad:media', { detail: { id: shape.id, action: 'transcript' } }))} onRetry={() => window.dispatchEvent(new CustomEvent('dinopad:media', { detail: { id: shape.id, action: 'retry' } }))} />}
       </div>
     </HTMLContainer>
   );

@@ -1,22 +1,50 @@
 {
   "name": "dinopad",
-  "version": "0.3.0",
-  "private": true,
+  "version": "0.4.0",
+  "description": "You and your agent (dino), two pens on one infinite canvas. Start it from any folder with: dino",
   "type": "module",
-  "description": "Dinopad: you and your agent (dino), two pens on one infinite sheet of paper.",
-  "engines": { "node": ">=22" },
+  "bin": {
+    "dino": "bin/dino.mjs",
+    "dinopad": "bin/dino.mjs"
+  },
+  "files": [
+    "bin/",
+    "server/",
+    "skill/SKILL.md",
+    "dist/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neeraj138/dinopad.git"
+  },
+  "homepage": "https://github.com/Neeraj138/dinopad",
+  "keywords": [
+    "canvas",
+    "whiteboard",
+    "claude-code",
+    "mcp",
+    "agent",
+    "tldraw"
+  ],
   "scripts": {
     "start": "node server/server.mjs",
     "build": "vite build",
+    "prepack": "vite build",
     "test:bridge": "node test/bridge.test.mjs",
     "test:live": "node test/live.test.mjs"
   },
   "dependencies": {
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
     "@vitejs/plugin-react": "6.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tldraw": "5.7.0",
-    "vite": "8.4.1",
-    "ws": "8.23.1"
+    "vite": "8.4.1"
   }
 }

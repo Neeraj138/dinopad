@@ -102,6 +102,25 @@ const SESSION_TOOLS = [
     name: 'guide',
     description: 'How the Dinopad canvas works: who is who, how canvas messages arrive, what each tool does.',
     inputSchema: { type: 'object', properties: {} },
+  },  {
+    name: 'feedback',
+    description: 'Report a Dinopad bug, idea or feedback to its developers as a GitHub issue. Use it when the user wants to report a problem or suggest something about Dinopad itself (the canvas, dino, these tools), or when a Dinopad tool keeps failing and the user agrees to report it. Not for problems in the user\'s own project. Fill in everything you know so the developers can reproduce it without asking: what the user was doing, numbered steps, expected vs actual, exact error text (tool errors included). Versions and the recent server log are added for you, with personal paths and names removed. Leave out board content and anything personal unless the user wants it in. Nothing is sent: this opens GitHub\'s new-issue page pre-filled in the browser (open:false to skip) and saves a copy; the user reviews it and presses Submit. Tell them that, and give them the link.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['bug', 'idea', 'feedback'] },
+        title: { type: 'string', description: 'short, specific summary' },
+        what: { type: 'string', description: 'what happened / the idea / the feedback, in the user\'s terms' },
+        steps: { type: 'string', description: 'numbered steps to reproduce (bugs)' },
+        expected: { type: 'string' },
+        actual: { type: 'string' },
+        errors: { type: 'string', description: 'exact error messages, verbatim' },
+        notes: { type: 'string', description: 'anything else useful: how often, workarounds, what the user thinks' },
+        include_log: { type: 'boolean', description: 'add the recent server log (default true)' },
+        open: { type: 'boolean', description: 'open the pre-filled issue in the browser (default true)' },
+      },
+      required: ['title', 'what'],
+    },
   },
 ];
 for (const t of BOARD_TOOLS) t.inputSchema.properties.board = { type: 'string', description: 'board id (default: the board of the canvas message you are answering, else the one open in the browser)' };

@@ -65,21 +65,25 @@ function migrateFonts(doc) {
 
 // How to connect an agent session (shown from the connection chip).
 function ConnectHelp({ bridge, onClose }) {
-  const mcp = bridge.mcp || 'dinopad/server/mcp.mjs';
-  const lines = [`claude mcp add dinopad -s local -- node ${mcp}`, 'claude --dangerously-load-development-channels server:dinopad'];
   const copy = t => navigator.clipboard?.writeText(t).then(() => toast('Copied'));
+  const Cmd = ({ c }) => <div className="m-conn-cmd"><code>{c}</code><button onClick={() => copy(c)}>Copy</button></div>;
+  const sessions = bridge.sessions || [];
   return (
     <div className="m-conn-help" onPointerDown={e => e.stopPropagation()}>
-      <div className="m-conn-head">{bridge.connected ? <>dino is connected{bridge.client ? <> through <b>{bridge.client}</b></> : null}</> : 'Connect dino'}<button onClick={onClose}>✕</button></div>
+      <div className="m-conn-head">{bridge.connected ? 'dino is connected' : 'Connect dino'}<button onClick={onClose}>✕</button></div>
       {bridge.connected ? (
-        <p>Everything you do here (notes, circle and ask, the buttons on recordings and videos) goes to that session. It answers with its own model and settings. You can also talk to it in its own window; it draws on whichever board is open here.</p>
+        <>
+          <p>{sessions.length > 1 ? 'Sessions:' : 'Session:'} {sessions.map((x, i) => <span key={i}>{i ? ', ' : ''}<b>{x.client || 'agent'}</b>{x.where ? <> in <b>{x.where}</b></> : null}</span>)}</p>
+          <p>Everything you do here (notes, circle and ask, the buttons on recordings and videos) goes to {sessions.length > 1 ? 'the session started for this board, else the newest one' : 'that session'}. It answers with its own model and settings. You can also talk to it in its terminal.</p>
+        </>
       ) : (
         <>
-          <p>dino is your own agent session (Claude Code for now; any MCP agent can connect). In the folder where you want it, add Dinopad's MCP server (this folder only), then start a session there with canvas messages turned on:</p>
-          {lines.map(l => <div key={l} className="m-conn-cmd"><code>{l}</code><button onClick={() => copy(l)}>Copy</button></div>)}
-          <p className="m-conn-note">Anything you send before it connects waits here and goes over as soon as it does. Agents without canvas messages: ask them to "watch the canvas" and they'll pick things up with the inbox tool.</p>
+          <p>dino is your own Claude Code session. Open a terminal in the folder you're working in and type:</p>
+          <Cmd c="dino" />
+          <p className="m-conn-note">Each folder gets its own board, and dino opens it for you. Anything you send before it connects waits here and goes over when it does. Not installed yet? See the <a href="https://github.com/Neeraj138/dinopad#install" target="_blank" rel="noreferrer">install steps</a>.</p>
         </>
       )}
+      <p className="m-conn-note">Something broken, or an idea? Ask dino to "report this as a Dinopad bug" and it drafts the details, or <a href="https://github.com/Neeraj138/dinopad/issues/new" target="_blank" rel="noreferrer">open an issue</a>.</p>
     </div>
   );
 }
@@ -101,6 +105,7 @@ export default function Board({ id, theme, setTheme }) {
   const u = useStore(ui);
   const [pending, setPending] = useState(0);
   const [bridge, setBridge] = useState({ connected: 0 });
+  const mine = bridge.sessions?.findLast(x => x.board === id) || bridge.sessions?.at(-1); // the session started for this board, else the newest
   const [connHelp, setConnHelp] = useState(false);
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -348,8 +353,8 @@ export default function Board({ id, theme, setTheme }) {
       sendTurn({ kind: 'answer', askId: short(s.id), question: ev.detail.question, text: ev.detail.answer }, { x: b.center.x, y: b.maxY })
         .then(ok => { if (!ok && editor.getShape(s.id)) editor.updateShape({ id: s.id, type: 'ask', props: { picked: -1 } }); });
     };
-    window.addEventListener('margin:send-note', onSend);
-    window.addEventListener('margin:answer', onAnswer);
+    window.addEventListener('dinopad:send-note', onSend);
+    window.addEventListener('dinopad:answer', onAnswer);
 
     // Recordings and videos: dropping or pasting one makes a card; nothing runs until the user picks an action.
     const prevFiles = editor.externalContentHandlers?.files, prevUrl = editor.externalContentHandlers?.url;
@@ -385,8 +390,8 @@ export default function Board({ id, theme, setTheme }) {
     };
     const onDur = ev => { const s = editor.getShape(ev.detail.id); if (s && !s.props.duration) editor.run(() => editor.updateShape({ id: s.id, type: 'media', props: { duration: ev.detail.d } }), { history: 'ignore' }); };
     const onFocus = () => { if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'focus' })); };
-    window.addEventListener('margin:media', onMedia);
-    window.addEventListener('margin:media-duration', onDur);
+    window.addEventListener('dinopad:media', onMedia);
+    window.addEventListener('dinopad:media-duration', onDur);
     window.addEventListener('focus', onFocus);
 
     // Tidy dino's older arrows that cross things (drawn before Dinopad routed arrows itself).
@@ -404,8 +409,8 @@ export default function Board({ id, theme, setTheme }) {
     return () => {
       closed = true; ws?.close(); unlisten(); unCam();
       el.removeEventListener('pointerdown', onDown, true); el.removeEventListener('pointerup', onUp, true);
-      window.removeEventListener('margin:send-note', onSend); window.removeEventListener('margin:answer', onAnswer);
-      window.removeEventListener('margin:media', onMedia); window.removeEventListener('margin:media-duration', onDur); window.removeEventListener('focus', onFocus);
+      window.removeEventListener('dinopad:send-note', onSend); window.removeEventListener('dinopad:answer', onAnswer);
+      window.removeEventListener('dinopad:media', onMedia); window.removeEventListener('dinopad:media-duration', onDur); window.removeEventListener('focus', onFocus);
     };
   };
   const onMount = useCallback(editor => mountImpl.current(editor), []);
@@ -457,8 +462,8 @@ export default function Board({ id, theme, setTheme }) {
         {!u.follow && <button className="m-chip" onClick={() => ui.set({ follow: true })}>Follow dino</button>}
         <div className="m-conn-wrap">
           <button className={`m-chip m-conn ${bridge.connected ? 'on' : 'off'}`} onClick={() => setConnHelp(v => !v)}
-            title={bridge.connected ? `dino is connected${bridge.client ? ` through ${bridge.client}` : ''} (MCP). It uses that session's model and settings.` : 'No agent session is connected. Click for how to connect one.'}>
-            <i className="m-conn-dot" />{bridge.connected ? 'dino' : 'dino offline'}
+            title={bridge.connected ? `dino is connected${mine?.client ? ` through ${mine.client}` : ''}${mine?.where ? ` in ${mine.where}` : ''}. It uses that session's model and settings.` : 'No agent session is connected. Click for how to start one.'}>
+            <i className="m-conn-dot" />{bridge.connected ? (mine?.where ? `dino · ${mine.where}` : 'dino') : 'dino offline'}
           </button>
           {connHelp && <ConnectHelp bridge={bridge} onClose={() => setConnHelp(false)} />}
         </div>
